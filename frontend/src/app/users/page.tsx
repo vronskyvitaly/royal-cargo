@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { getToken } from "@/lib/auth";
+import { getSocket } from "@/lib/socket";
 
 function apiUsers(method: string, path: string, body?: unknown) {
   return fetch(`/api/users${path}`, {
@@ -58,11 +59,39 @@ function PencilIcon() {
   );
 }
 
-function Avatar({ name }: { name: string }) {
+function Avatar({ name, online }: { name: string; online?: boolean }) {
   return (
-    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-400 to-indigo-600 flex items-center justify-center text-xs font-semibold text-white shrink-0">
-      {name.charAt(0)}
+    <div className="relative shrink-0">
+      <div className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-400 to-indigo-600 flex items-center justify-center text-xs font-semibold text-white">
+        {name.charAt(0)}
+      </div>
+      {online && (
+        <span
+          title="В сети"
+          className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500 border-2 border-white"
+        />
+      )}
     </div>
+  );
+}
+
+function OnlineTag({ online }: { online: boolean }) {
+  if (online) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
+        <span className="relative flex h-1.5 w-1.5">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70" />
+          <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
+        </span>
+        онлайн
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-400">
+      <span className="inline-flex rounded-full h-1.5 w-1.5 bg-gray-300" />
+      офлайн
+    </span>
   );
 }
 
@@ -95,7 +124,10 @@ export default function UsersPage() {
   const { user: me } = useAuth();
   const router = useRouter();
   const [users, setUsers] = useState<User[]>([]);
+  const [onlineIds, setOnlineIds] = useState<Set<number>>(new Set());
   const [error, setError] = useState<string | null>(null);
+
+  const isOnline = (id: number) => onlineIds.has(Number(id));
 
   const [form, setForm] = useState({ name: "", email: "", password: "", role: "editor" });
   const [formError, setFormError] = useState<string | null>(null);
@@ -113,6 +145,21 @@ export default function UsersPage() {
     if (me && me.role !== "admin") { router.replace("/transcripts"); return; }
     apiUsers("GET", "/").then((r) => r.json()).then(setUsers);
   }, [me, router]);
+
+  // Live presence: subscribe to the server's "who is online" broadcasts.
+  useEffect(() => {
+    if (me?.role !== "admin") return;
+    const socket = getSocket();
+    const onState = (ids: number[]) => setOnlineIds(new Set(ids.map(Number)));
+    const onConnect = () => socket.emit("presence:get");
+    socket.on("presence:state", onState);
+    socket.on("connect", onConnect);
+    socket.emit("presence:get");
+    return () => {
+      socket.off("presence:state", onState);
+      socket.off("connect", onConnect);
+    };
+  }, [me]);
 
   async function createUser(e: React.FormEvent) {
     e.preventDefault();
@@ -214,13 +261,17 @@ export default function UsersPage() {
           <div key={u.id} className={`rounded-xl border bg-white shadow-sm p-3.5 ${resetId === u.id ? "border-indigo-200" : "border-gray-200"}`}>
             {/* Top row: avatar + name + role */}
             <div className="flex items-center gap-3 mb-2">
-              <Avatar name={u.name} />
+              <Avatar name={u.name} online={isMe(u.id) || isOnline(u.id)} />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-gray-800 text-sm truncate">{u.name}</span>
                   {isMe(u.id) && <span className="text-xs text-gray-400 bg-gray-100 rounded-full px-2 py-0.5 shrink-0">Вы</span>}
                 </div>
-                <div className="text-xs text-gray-400 truncate">{u.email}</div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs text-gray-400 truncate">{u.email}</span>
+                  <span className="text-gray-200">·</span>
+                  <OnlineTag online={isMe(u.id) || isOnline(u.id)} />
+                </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <button
@@ -292,9 +343,14 @@ export default function UsersPage() {
                 <tr className={`transition-colors ${resetId === u.id ? "bg-indigo-50/50" : idx % 2 === 0 ? "bg-white hover:bg-gray-50/80" : "bg-gray-50/30 hover:bg-gray-50/80"}`}>
                   <td className="px-5 py-4">
                     <div className="flex items-center gap-3">
-                      <Avatar name={u.name} />
-                      <span className="font-medium text-gray-800">{u.name}</span>
-                      {isMe(u.id) && <span className="text-xs text-gray-400 bg-gray-100 rounded-full px-2 py-0.5">Вы</span>}
+                      <Avatar name={u.name} online={isMe(u.id) || isOnline(u.id)} />
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-gray-800">{u.name}</span>
+                          {isMe(u.id) && <span className="text-xs text-gray-400 bg-gray-100 rounded-full px-2 py-0.5">Вы</span>}
+                        </div>
+                        <OnlineTag online={isMe(u.id) || isOnline(u.id)} />
+                      </div>
                     </div>
                   </td>
                   <td className="px-5 py-4 text-gray-500">{u.email}</td>

@@ -2,7 +2,9 @@ import "dotenv/config";
 import cors from "cors";
 import express from "express";
 import { createServer } from "http";
+import jwt from "jsonwebtoken";
 import { Server } from "socket.io";
+import type { AuthPayload } from "./middleware/auth.js";
 import { createArticlesRouter } from "./routes/articles.js";
 import { createBoardsRouter } from "./routes/boards.js";
 import authRouter from "./routes/auth.js";
@@ -162,9 +164,54 @@ app.use("/api/boards", requireAuth, createBoardsRouter(io));
 
 app.get("/health", (_req, res) => res.json({ status: "ok" }));
 
+// --- Presence tracking: which users are currently online ---
+// userId -> set of live socket ids (a user may have several tabs/devices open)
+const presence = new Map<number, Set<string>>();
+
+function onlineUserIds(): number[] {
+  return [...presence.keys()];
+}
+
+function broadcastPresence() {
+  io.emit("presence:state", onlineUserIds());
+}
+
 io.on("connection", (socket) => {
-  console.log(`Client connected: ${socket.id}`);
-  socket.on("disconnect", () => console.log(`Client disconnected: ${socket.id}`));
+  // The client passes its JWT in the handshake; anonymous sockets are tracked
+  // for connectivity but never counted as an online user.
+  let userId: number | null = null;
+  const token = socket.handshake.auth?.token as string | undefined;
+  if (token) {
+    try {
+      const payload = jwt.verify(token, process.env.JWT_SECRET!) as AuthPayload;
+      userId = Number(payload.userId);
+    } catch {
+      userId = null;
+    }
+  }
+
+  if (userId !== null) {
+    let sockets = presence.get(userId);
+    if (!sockets) {
+      sockets = new Set();
+      presence.set(userId, sockets);
+    }
+    sockets.add(socket.id);
+    broadcastPresence();
+  }
+
+  // Let a freshly connected client (e.g. the admin opening the users page) pull
+  // the current list without waiting for the next change.
+  socket.on("presence:get", () => socket.emit("presence:state", onlineUserIds()));
+
+  socket.on("disconnect", () => {
+    if (userId === null) return;
+    const sockets = presence.get(userId);
+    if (!sockets) return;
+    sockets.delete(socket.id);
+    if (sockets.size === 0) presence.delete(userId);
+    broadcastPresence();
+  });
 });
 
 const PORT = process.env.PORT ?? 4000;
