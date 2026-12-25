@@ -332,7 +332,7 @@ export default function TranscriptsPage() {
                     <button
                       onClick={() => handleGenerate(t)}
                       disabled={generating === t.id}
-                      className="flex-1 rounded-lg bg-blue-600 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-wait transition-colors"
+                      className="flex-1 rounded-lg bg-green-600 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50 disabled:cursor-wait transition-colors"
                     >
                       {generating === t.id ? "Генерация…" : "Создать статью"}
                     </button>
@@ -386,7 +386,7 @@ export default function TranscriptsPage() {
                       <button
                         onClick={() => handleGenerate(t)}
                         disabled={generating === t.id}
-                        className="rounded-full bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-wait"
+                        className="rounded-full bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50 disabled:cursor-wait"
                       >
                         {generating === t.id ? "Генерация…" : "Создать статью"}
                       </button>
