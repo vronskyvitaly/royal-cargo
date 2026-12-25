@@ -2,7 +2,7 @@
 import { use, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { api, type Article, type ArticleComment, type ArticleBoardCard, type ArticleDiscussionComment, type Board, type BoardColumn } from "@/lib/api";
+import { api, type Article, type ArticleComment, type ArticleBoardCard, type Board, type BoardColumn } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import { useAuth } from "@/context/AuthContext";
 import { getSocket } from "@/lib/socket";
@@ -43,12 +43,8 @@ export default function ArticleEditorPage({
   const [showResolved, setShowResolved] = useState(false);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Discussion (general comments) + likes
-  const [discussion, setDiscussion] = useState<ArticleDiscussionComment[]>([]);
-  const [discussionInput, setDiscussionInput] = useState("");
+  // Likes
   const [likeBusy, setLikeBusy] = useState(false);
-  const [editingDiscussionId, setEditingDiscussionId] = useState<number | null>(null);
-  const [editingDiscussionText, setEditingDiscussionText] = useState("");
 
   // Add to kanban
   const [showKanbanModal, setShowKanbanModal] = useState(false);
@@ -149,7 +145,6 @@ export default function ArticleEditorPage({
       setContent(a.content);
       setSavedTitle(a.title);
       setSavedContent(a.content);
-      setDiscussion(a.discussion ?? []);
       setComments(a.comments ?? []);
     });
     api.boards.cardByArticle(nid).then(setKanbanCard);
@@ -194,21 +189,6 @@ export default function ArticleEditorPage({
       setArticle((prev) => (prev ? { ...prev, like_count, liked_by } : prev));
     };
 
-    const onDiscussionAdded = (comment: ArticleDiscussionComment) => {
-      if (comment.article_id !== numId) return;
-      setDiscussion((prev) => (prev.some((c) => c.id === comment.id) ? prev : [...prev, comment]));
-    };
-
-    const onDiscussionDeleted = ({ id: commentId, article_id }: { id: number; article_id: number }) => {
-      if (article_id !== numId) return;
-      setDiscussion((prev) => prev.filter((c) => c.id !== commentId));
-    };
-
-    const onDiscussionUpdated = (comment: ArticleDiscussionComment) => {
-      if (comment.article_id !== numId) return;
-      setDiscussion((prev) => prev.map((c) => (c.id === comment.id ? comment : c)));
-    };
-
     const onRegenerated = (updated: { id: number; version_number: number }) => {
       if (updated.id !== numId) return;
       setRegenerating(false);
@@ -218,7 +198,6 @@ export default function ArticleEditorPage({
         setContent(fresh.content);
         setSavedTitle(fresh.title);
         setSavedContent(fresh.content);
-        setDiscussion(fresh.discussion ?? []);
         setComments(fresh.comments ?? []);
       });
     };
@@ -234,9 +213,6 @@ export default function ArticleEditorPage({
     socket.on("article:comment_deleted", onCommentDeleted);
     socket.on("article:history_added", onHistoryAdded);
     socket.on("article:like_toggled", onLikeToggled);
-    socket.on("article:discussion_added", onDiscussionAdded);
-    socket.on("article:discussion_deleted", onDiscussionDeleted);
-    socket.on("article:discussion_updated", onDiscussionUpdated);
     socket.on("article:regenerated", onRegenerated);
     socket.on("article:generate_error", onGenerateError);
     return () => {
@@ -245,9 +221,6 @@ export default function ArticleEditorPage({
       socket.off("article:comment_deleted", onCommentDeleted);
       socket.off("article:history_added", onHistoryAdded);
       socket.off("article:like_toggled", onLikeToggled);
-      socket.off("article:discussion_added", onDiscussionAdded);
-      socket.off("article:discussion_deleted", onDiscussionDeleted);
-      socket.off("article:discussion_updated", onDiscussionUpdated);
       socket.off("article:regenerated", onRegenerated);
       socket.off("article:generate_error", onGenerateError);
     };
@@ -301,37 +274,6 @@ export default function ArticleEditorPage({
     }
   }
 
-  async function submitDiscussion() {
-    if (!discussionInput.trim() || !article?.version_id) return;
-    const text = discussionInput.trim();
-    setDiscussionInput("");
-    const c = await api.articles.discussion.add(Number(id), text, article.version_id);
-    setDiscussion((prev) => (prev.some((x) => x.id === c.id) ? prev : [...prev, c]));
-  }
-
-  async function deleteDiscussionComment(commentId: number) {
-    await api.articles.discussion.remove(Number(id), commentId);
-    setDiscussion((prev) => prev.filter((c) => c.id !== commentId));
-  }
-
-  function startEditDiscussion(c: ArticleDiscussionComment) {
-    setEditingDiscussionId(c.id);
-    setEditingDiscussionText(c.comment_text);
-  }
-
-  function cancelEditDiscussion() {
-    setEditingDiscussionId(null);
-    setEditingDiscussionText("");
-  }
-
-  async function saveEditDiscussion(commentId: number) {
-    if (!editingDiscussionText.trim()) return;
-    const updated = await api.articles.discussion.update(Number(id), commentId, editingDiscussionText.trim());
-    setDiscussion((prev) => prev.map((c) => (c.id === commentId ? updated : c)));
-    setEditingDiscussionId(null);
-    setEditingDiscussionText("");
-  }
-
   function scrollToMark(commentId: number) {
     const mark = previewRef.current?.querySelector<HTMLElement>(`mark[data-cid="${commentId}"]`);
     if (!mark) return;
@@ -349,7 +291,6 @@ export default function ArticleEditorPage({
     setContent(fresh.content);
     setSavedTitle(fresh.title);
     setSavedContent(fresh.content);
-    setDiscussion(fresh.discussion ?? []);
     setComments(fresh.comments ?? []);
   }
 
@@ -1061,134 +1002,6 @@ export default function ArticleEditorPage({
         )}
       </div>
 
-      {/* Discussion — general comments on the whole article */}
-      <div className="mt-4 rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
-        <div className="px-3 sm:px-5 py-2.5 sm:py-3 border-b border-gray-100 flex items-center justify-between">
-          <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Обсуждение</span>
-          {discussion.length > 0 && (
-            <span className="text-xs text-gray-300">{pluralizeComments(discussion.length)}</span>
-          )}
-        </div>
-
-        {discussion.length === 0 ? (
-          <div className="px-3 sm:px-5 py-6 sm:py-8 flex flex-col items-center gap-2 text-center">
-            <svg width="24" height="24" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" className="text-gray-300 sm:w-7 sm:h-7">
-              <path d="M17 10c0 3.31-3.13 6-7 6-1.02 0-1.98-.19-2.85-.53L3 17l1.18-3.54A5.6 5.6 0 013 10c0-3.31 3.13-6 7-6s7 2.69 7 6z" />
-            </svg>
-            <p className="text-sm font-medium text-gray-500">Обсудите статью с коллегами</p>
-            <p className="text-xs text-gray-400">Здесь можно поделиться мнением или задать вопрос</p>
-          </div>
-        ) : (
-          <ul className="divide-y divide-gray-50">
-            {discussion.map((c) => {
-              const isEditing = editingDiscussionId === c.id;
-              const isAuthor = c.user_name === user?.name;
-              const isEdited = new Date(c.updated_at).getTime() - new Date(c.created_at).getTime() > 1000;
-              return (
-                <li key={c.id} className="group flex items-start gap-2 sm:gap-3 px-3 sm:px-5 py-3 sm:py-4">
-                  <div className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center text-[11px] sm:text-xs font-semibold">
-                    {initials(c.user_name)}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="text-sm font-medium text-gray-800">{c.user_name}</span>
-                      <span className="text-[11px] sm:text-xs text-gray-400 shrink-0">
-                        {new Date(c.created_at).toLocaleString("ru-RU", {
-                          day: "2-digit", month: "2-digit",
-                          hour: "2-digit", minute: "2-digit",
-                          timeZone: "Europe/Moscow",
-                        })}
-                        {isEdited && <span className="italic"> · изменено</span>}
-                      </span>
-                    </div>
-
-                    {isEditing ? (
-                      <div className="mt-1 flex flex-col gap-1.5">
-                        <textarea
-                          autoFocus
-                          value={editingDiscussionText}
-                          onChange={(e) => setEditingDiscussionText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) saveEditDiscussion(c.id);
-                            if (e.key === "Escape") cancelEditDiscussion();
-                          }}
-                          rows={2}
-                          className="w-full rounded-lg border border-indigo-300 px-3 py-2 text-base sm:text-sm text-gray-800 focus:outline-none resize-none"
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => saveEditDiscussion(c.id)}
-                            disabled={!editingDiscussionText.trim()}
-                            className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                          >
-                            Сохранить
-                          </button>
-                          <button onClick={cancelEditDiscussion} className="text-xs text-gray-400 hover:text-gray-600">
-                            Отмена
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="mt-1 rounded-xl rounded-tl-sm bg-gray-50 px-3 py-2 sm:px-3.5 sm:py-2.5 text-sm text-gray-700 whitespace-pre-wrap break-words">
-                        {c.comment_text}
-                      </div>
-                    )}
-                  </div>
-
-                  {!isEditing && (
-                    <div className="shrink-0 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                      {isAuthor && (
-                        <button
-                          onClick={() => startEditDiscussion(c)}
-                          className="text-xs text-gray-300 hover:text-indigo-500"
-                          title="Редактировать"
-                        >
-                          ✎
-                        </button>
-                      )}
-                      <button
-                        onClick={() => deleteDiscussionComment(c.id)}
-                        className="text-xs text-gray-300 hover:text-red-400"
-                        title="Удалить комментарий"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
-        <div className="px-3 sm:px-5 py-3 border-t border-gray-100">
-          <div className="flex items-start gap-2">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center text-[11px] sm:text-xs font-semibold">
-              {user ? initials(user.name) : ""}
-            </div>
-            <textarea
-              value={discussionInput}
-              onChange={(e) => setDiscussionInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submitDiscussion();
-              }}
-              placeholder="Написать комментарий к статье…"
-              rows={2}
-              className="flex-1 min-w-0 rounded-lg border border-gray-200 px-3 py-2 text-base sm:text-sm text-gray-800 focus:border-indigo-400 focus:outline-none resize-none"
-            />
-          </div>
-          <div className="flex justify-end mt-2">
-            <button
-              onClick={submitDiscussion}
-              disabled={!discussionInput.trim()}
-              className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              Отправить
-            </button>
-          </div>
-        </div>
-      </div>
-
       {/* Unpublish — admin only */}
       {article.status === "published" && user?.role === "admin" && article.is_current_version && (
         <div className="mt-4">
@@ -1460,13 +1273,4 @@ export default function ArticleEditorPage({
       )}
     </div>
   );
-}
-
-function pluralizeComments(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  let word = "комментариев";
-  if (mod10 === 1 && mod100 !== 11) word = "комментарий";
-  else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) word = "комментария";
-  return `${n} ${word}`;
 }
