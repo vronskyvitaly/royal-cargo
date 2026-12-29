@@ -57,7 +57,9 @@ export function createArticlesRouter(io: Server) {
       SELECT
         a.id, a.title, a.status, a.platform, a.published_url,
         a.review_comment, a.reviewed_by, a.last_edited_by, a.created_at, a.updated_at,
-        ct.subject AS transcript_subject, ct.call_date, ct.manager_name,
+        ct.subject AS transcript_subject,
+        (ct.call_date AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'UTC' AS call_date,
+        ct.manager_name,
         ct.lead_id, ct.lead_url,
         a.transcript_id,
         ARRAY(
@@ -86,7 +88,9 @@ export function createArticlesRouter(io: Server) {
   // Get single article — optionally a specific version via ?version=<version_number>, else current
   router.get("/:id", async (req, res) => {
     const { rows: articleRows } = await pool.query(
-      `SELECT a.*, ct.subject AS transcript_subject, ct.call_date, ct.transcript_raw,
+      `SELECT a.*, ct.subject AS transcript_subject,
+              (ct.call_date AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'UTC' AS call_date,
+              ct.transcript_raw,
               ct.lead_id, ct.lead_url,
               (SELECT COUNT(*) FROM article_likes al WHERE al.article_id = a.id)::int AS like_count,
               EXISTS(SELECT 1 FROM article_likes al2 WHERE al2.article_id = a.id AND al2.user_id = $2) AS liked_by_me,

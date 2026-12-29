@@ -57,7 +57,9 @@ router.get("/", async (req, res) => {
   const dataParams = [...params, limitNum, offset];
   const { rows } = await pool.query(`
     SELECT
-      ct.id, ct.lead_id, ct.lead_url, ct.subject, ct.call_date, ct.manager_name,
+      ct.id, ct.lead_id, ct.lead_url, ct.subject,
+      (ct.call_date AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'UTC' AS call_date,
+      ct.manager_name,
       ct.result_type, ct.phone,
       length(ct.transcript_raw) AS transcript_len,
       EXISTS (SELECT 1 FROM articles a WHERE a.transcript_id = ct.id) AS has_article,
@@ -73,7 +75,9 @@ router.get("/", async (req, res) => {
 
 router.get("/:id", async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT ct.id, ct.lead_id, ct.lead_url, ct.subject, ct.call_date, ct.manager_name,
+    `SELECT ct.id, ct.lead_id, ct.lead_url, ct.subject,
+            (ct.call_date AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'UTC' AS call_date,
+            ct.manager_name,
             ct.result_type, ct.phone, ct.transcript_raw, ct.summary,
             EXISTS (SELECT 1 FROM articles a WHERE a.transcript_id = ct.id) AS has_article,
             (SELECT a.id FROM articles a WHERE a.transcript_id = ct.id ORDER BY a.id DESC LIMIT 1) AS article_id
